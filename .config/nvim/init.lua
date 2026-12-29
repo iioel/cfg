@@ -43,11 +43,16 @@ P.S. You can delete this when you're done too. It's your config now :)
 --  NOTE: Must happen before plugins are required (otherwise wrong leader will be used)
 vim.g.mapleader = ' '
 vim.g.maplocalleader = ' '
+
+-- Disable netrw in favour of nvim-tree
+vim.g.loaded_netrw = 1
+vim.g.loaded_netrwPlugin = 1
+
 -- [[ Install `lazy.nvim` plugin manager ]]
 --    https://github.com/folke/lazy.nvim
 --    `:help lazy.nvim.txt` for more info
 local lazypath = vim.fn.stdpath 'data' .. '/lazy/lazy.nvim'
-if not vim.loop.fs_stat(lazypath) then
+if not vim.uv.fs_stat(lazypath) then
   vim.fn.system {
     'git',
     'clone',
@@ -71,6 +76,18 @@ require('lazy').setup({
   -- Git related plugins
   'tpope/vim-fugitive',
   'tpope/vim-rhubarb',
+
+  -- Multi-file diff and file history views
+  {
+    'sindrets/diffview.nvim',
+    cmd = { 'DiffviewOpen', 'DiffviewFileHistory', 'DiffviewClose' },
+    keys = {
+      { '<leader>gd', '<cmd>DiffviewOpen<cr>', desc = '[G]it [D]iff view' },
+      { '<leader>gh', '<cmd>DiffviewFileHistory %<cr>', desc = '[G]it file [H]istory' },
+      { '<leader>gH', '<cmd>DiffviewFileHistory<cr>', desc = '[G]it branch [H]istory' },
+      { '<leader>gq', '<cmd>DiffviewClose<cr>', desc = '[G]it diff [Q]uit' },
+    },
+  },
 
   -- Detect tabstop and shiftwidth automatically
   'tpope/vim-sleuth',
@@ -129,6 +146,19 @@ require('lazy').setup({
 
         -- don't override the built-in and fugitive keymaps
         local gs = package.loaded.gitsigns
+
+        vim.keymap.set('n', '<leader>hs', gs.stage_hunk, { buffer = bufnr, desc = 'Stage git hunk' })
+        vim.keymap.set('n', '<leader>hr', gs.reset_hunk, { buffer = bufnr, desc = 'Reset git hunk' })
+        vim.keymap.set('v', '<leader>hs', function()
+          gs.stage_hunk { vim.fn.line '.', vim.fn.line 'v' }
+        end, { buffer = bufnr, desc = 'Stage selected hunk' })
+        vim.keymap.set('v', '<leader>hr', function()
+          gs.reset_hunk { vim.fn.line '.', vim.fn.line 'v' }
+        end, { buffer = bufnr, desc = 'Reset selected hunk' })
+        vim.keymap.set('n', '<leader>hS', gs.stage_buffer, { buffer = bufnr, desc = 'Stage buffer' })
+        vim.keymap.set('n', '<leader>hb', function()
+          gs.blame_line { full = true }
+        end, { buffer = bufnr, desc = 'Blame line' })
         vim.keymap.set({ 'n', 'v' }, ']c', function()
           if vim.wo.diff then
             return ']c'
@@ -234,7 +264,7 @@ require('lazy').setup({
   -- Personal plugins
   'nvim-tree/nvim-tree.lua',
   --{'akinsho/bufferline.nvim', version = "*", dependencies = 'nvim-tree/nvim-web-devicons'},
-  { "github/copilot.vim", lazy = false },
+  -- { "github/copilot.vim", lazy = false },
   { "catppuccin/nvim", name = "catppuccin", priority = 1000 },
   { "mfussenegger/nvim-ansible" },
   { "qvalentin/helm-ls.nvim", ft = "helm" },
@@ -249,7 +279,7 @@ require('lazy').setup({
 vim.o.hlsearch = false
 
 -- Make line numbers default
-vim.wo.number = true
+vim.o.number = true
 
 -- Enable mouse mode
 vim.o.mouse = 'a'
@@ -270,7 +300,7 @@ vim.o.ignorecase = true
 vim.o.smartcase = true
 
 -- Keep signcolumn on by default
-vim.wo.signcolumn = 'yes'
+vim.o.signcolumn = 'yes'
 
 -- Decrease update time
 vim.o.updatetime = 250
@@ -293,8 +323,12 @@ vim.keymap.set('n', 'k', "v:count == 0 ? 'gk' : 'k'", { expr = true, silent = tr
 vim.keymap.set('n', 'j', "v:count == 0 ? 'gj' : 'j'", { expr = true, silent = true })
 
 -- Diagnostic keymaps
-vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, { desc = 'Go to previous diagnostic message' })
-vim.keymap.set('n', ']d', vim.diagnostic.goto_next, { desc = 'Go to next diagnostic message' })
+vim.keymap.set('n', '[d', function()
+  vim.diagnostic.jump { count = -1, float = true }
+end, { desc = 'Go to previous diagnostic message' })
+vim.keymap.set('n', ']d', function()
+  vim.diagnostic.jump { count = 1, float = true }
+end, { desc = 'Go to next diagnostic message' })
 vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, { desc = 'Open floating diagnostic message' })
 vim.keymap.set('n', '<leader>q', vim.diagnostic.setloclist, { desc = 'Open diagnostics list' })
 
@@ -341,7 +375,7 @@ local function find_git_root()
   end
 
   -- Find the Git root directory from the current file's path
-  local git_root = vim.fn.systemlist("git -C " .. vim.fn.escape(current_dir, " ") .. " rev-parse --show-toplevel")[1]
+  local git_root = vim.fn.systemlist({ 'git', '-C', current_dir, 'rev-parse', '--show-toplevel' })[1]
   if vim.v.shell_error ~= 0 then
     print("Not a git repository. Searching on current working directory")
     return cwd
@@ -385,69 +419,75 @@ vim.keymap.set('n', '<leader>sr', require('telescope.builtin').resume, { desc = 
 -- See `:help nvim-treesitter`
 -- Defer Treesitter setup after first render to improve startup time of 'nvim {filename}'
 vim.defer_fn(function()
-  require('nvim-treesitter.config').setup {
-    -- Add languages to be installed here that you want installed for treesitter
-    ensure_installed = { 'c', 'cpp', 'go', 'lua', 'python', 'rust', 'tsx', 'javascript', 'typescript', 'vimdoc', 'vim', 'bash' },
+  local languages = { 'c', 'cpp', 'go', 'gotmpl', 'lua', 'python', 'rust', 'tsx', 'javascript', 'typescript', 'vimdoc', 'vim', 'bash', 'yaml', 'dockerfile', 'helm', 'json', 'bpftrace', 'cmake', 'git_config', 'git_rebase', 'gitcommit', 'gitignore', 'make', 'markdown', 'markdown_inline', 'promql', 'terraform' }
 
-    -- Autoinstall languages that are not installed. Defaults to false (but you can change for yourself!)
-    auto_install = false,
+  require('nvim-treesitter').setup {}
+  require('nvim-treesitter').install(languages)
 
-    highlight = { enable = true },
-    indent = { enable = true },
-    incremental_selection = {
-      enable = true,
-      keymaps = {
-        init_selection = '<c-space>',
-        node_incremental = '<c-space>',
-        scope_incremental = '<c-s>',
-        node_decremental = '<M-space>',
-      },
-    },
-    textobjects = {
-      select = {
-        enable = true,
-        lookahead = true, -- Automatically jump forward to textobj, similar to targets.vim
-        keymaps = {
-          -- You can use the capture groups defined in textobjects.scm
-          ['aa'] = '@parameter.outer',
-          ['ia'] = '@parameter.inner',
-          ['af'] = '@function.outer',
-          ['if'] = '@function.inner',
-          ['ac'] = '@class.outer',
-          ['ic'] = '@class.inner',
-        },
-      },
-      move = {
-        enable = true,
-        set_jumps = true, -- whether to set jumps in the jumplist
-        goto_next_start = {
-          [']m'] = '@function.outer',
-          [']]'] = '@class.outer',
-        },
-        goto_next_end = {
-          [']M'] = '@function.outer',
-          [']['] = '@class.outer',
-        },
-        goto_previous_start = {
-          ['[m'] = '@function.outer',
-          ['[['] = '@class.outer',
-        },
-        goto_previous_end = {
-          ['[M'] = '@function.outer',
-          ['[]'] = '@class.outer',
-        },
-      },
-      swap = {
-        enable = true,
-        swap_next = {
-          ['<leader>a'] = '@parameter.inner',
-        },
-        swap_previous = {
-          ['<leader>A'] = '@parameter.inner',
-        },
-      },
-    },
+  -- The main branch no longer enables highlight/indent itself: do it per filetype
+  vim.api.nvim_create_autocmd('FileType', {
+    group = vim.api.nvim_create_augroup('TreesitterStart', { clear = true }),
+    callback = function(args)
+      if pcall(vim.treesitter.start, args.buf) then
+        vim.bo[args.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+      end
+    end,
+  })
+  -- The plugin may already be past the first FileType event
+  vim.cmd 'doautoall TreesitterStart FileType'
+
+  -- Incremental selection: built-in `an`/`in` (nvim 0.12+) replaces the plugin module
+  vim.keymap.set('n', '<c-space>', 'van', { remap = true, desc = 'Init treesitter selection' })
+  vim.keymap.set('x', '<c-space>', 'an', { remap = true, desc = 'Increment treesitter selection' })
+  vim.keymap.set('x', '<M-space>', 'in', { remap = true, desc = 'Decrement treesitter selection' })
+
+  -- Textobjects
+  require('nvim-treesitter-textobjects').setup {
+    select = { lookahead = true }, -- Automatically jump forward to textobj, similar to targets.vim
+    move = { set_jumps = true }, -- whether to set jumps in the jumplist
   }
+
+  local select = require 'nvim-treesitter-textobjects.select'
+  local move = require 'nvim-treesitter-textobjects.move'
+  local swap = require 'nvim-treesitter-textobjects.swap'
+
+  -- You can use the capture groups defined in textobjects.scm
+  local select_maps = {
+    ['aa'] = '@parameter.outer',
+    ['ia'] = '@parameter.inner',
+    ['af'] = '@function.outer',
+    ['if'] = '@function.inner',
+    ['ac'] = '@class.outer',
+    ['ic'] = '@class.inner',
+  }
+  for lhs, query in pairs(select_maps) do
+    vim.keymap.set({ 'x', 'o' }, lhs, function()
+      select.select_textobject(query, 'textobjects')
+    end, { desc = 'Select ' .. query })
+  end
+
+  local move_maps = {
+    { move.goto_next_start, ']m', '@function.outer' },
+    { move.goto_next_start, ']]', '@class.outer' },
+    { move.goto_next_end, ']M', '@function.outer' },
+    { move.goto_next_end, '][', '@class.outer' },
+    { move.goto_previous_start, '[m', '@function.outer' },
+    { move.goto_previous_start, '[[', '@class.outer' },
+    { move.goto_previous_end, '[M', '@function.outer' },
+    { move.goto_previous_end, '[]', '@class.outer' },
+  }
+  for _, m in ipairs(move_maps) do
+    vim.keymap.set({ 'n', 'x', 'o' }, m[2], function()
+      m[1](m[3], 'textobjects')
+    end, { desc = 'Goto ' .. m[3] })
+  end
+
+  vim.keymap.set('n', '<leader>a', function()
+    swap.swap_next '@parameter.inner'
+  end, { desc = 'Swap next parameter' })
+  vim.keymap.set('n', '<leader>A', function()
+    swap.swap_previous '@parameter.inner'
+  end, { desc = 'Swap previous parameter' })
 end, 0)
 
 -- [[ Configure LSP ]]
@@ -528,11 +568,17 @@ require('mason-lspconfig').setup()
 --  define the property 'filetypes' to the map in question.
 local servers = {
   -- clangd = {},
-  -- gopls = {},
+  gopls = {},
   -- pyright = {},
   -- rust_analyzer = {},
   -- tsserver = {},
   -- html = { filetypes = { 'html', 'twig', 'hbs'} },
+
+  yamlls = {},
+  helm_ls = {},
+  ansiblels = {},
+  bashls = {},
+  dockerls = {},
 
   lua_ls = {
     Lua = {
@@ -556,16 +602,23 @@ mason_lspconfig.setup {
   ensure_installed = vim.tbl_keys(servers),
 }
 
--- mason_lspconfig.setup_handlers {
---   function(server_name)
---     require('lspconfig')[server_name].setup {
---       capabilities = capabilities,
---       on_attach = on_attach,
---       settings = servers[server_name],
---       filetypes = (servers[server_name] or {}).filetypes,
---     }
---   end,
--- }
+-- mason-lspconfig v2 enables installed servers itself (`automatic_enable`),
+-- so we only need to provide each server's configuration.
+vim.lsp.config('*', { capabilities = capabilities })
+for server_name, settings in pairs(servers) do
+  vim.lsp.config(server_name, {
+    capabilities = capabilities,
+    settings = settings,
+    filetypes = (settings or {}).filetypes,
+  })
+end
+
+vim.api.nvim_create_autocmd('LspAttach', {
+  group = vim.api.nvim_create_augroup('UserLspAttach', { clear = true }),
+  callback = function(args)
+    on_attach(vim.lsp.get_client_by_id(args.data.client_id), args.buf)
+  end,
+})
 
 -- [[ Configure nvim-cmp ]]
 -- See `:help cmp`
@@ -641,13 +694,14 @@ vim.keymap.set('n', '<leader>m', require('nvim-tree.api').tree.toggle, { desc = 
 -- vim.o.expandtab = true
 vim.o.relativenumber = true
 
-vim.keymap.set('i', '<C-l>', 'copilot#Accept("\\<CR>")', {
-  expr = true,
-  replace_keycodes = false
-})
-vim.g.copilot_no_tab_map = true
-
-vim.g.copilot_workspace_folders = "~/src/work/"
+-- Copilot disabled pending confirmation it is an approved tool
+-- vim.keymap.set('i', '<C-l>', 'copilot#Accept("\\<CR>")', {
+--   expr = true,
+--   replace_keycodes = false
+-- })
+-- vim.g.copilot_no_tab_map = true
+--
+-- vim.g.copilot_workspace_folders = "~/src/work/"
 
 -- link <leader>TAB to :tabnext
 vim.keymap.set('n', '<leader><TAB>', ':tabnext<CR>', { desc = '[T]ab [N]ext' })
@@ -686,5 +740,4 @@ vim.api.nvim_create_autocmd({ "FileWritePre", "FileAppendPre", "FilterWritePre",
     callback = trim_whitespace,
 })
 
--- Since nvim v0.12.0
 vim.opt.diffopt:append("inline:word")
